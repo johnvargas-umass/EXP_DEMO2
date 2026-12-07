@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <script src="JSPsych/dist/jspsych.js"></script>
+    <script src="JSPsych/dist/plugin-html-keyboard-response.js"></script>
+    <script src="JSPsych/dist/plugin-html-button-response.js"></script>
+    <link href="JSPsych/dist/jspsych.css" rel="stylesheet">
+
+    <style>
+        /* Deck appearance */
+        .deck-container {
+            display: flex;
+            justify-content: center;
+            gap: 25px;
+            margin: 35px 0;
+        }
+
+        .deck {
+            width: 100px;
+            height: 140px;
+            border: 3px solid black;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 36px;
+            font-weight: bold;
+        }
+
+        /* Score and selection counter */
+        .scoreboard {
+            position: fixed;
+            top: 15px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 20px;
+            font-weight: bold;
+        }
+
+        /* Feedback appearance */
+        .feedback-win {
+            color: green;
+            font-size: 32px;
+            font-weight: bold;
+            margin: 40px;
+        }
+
+        .feedback-loss {
+            color: red;
+            font-size: 32px;
+            font-weight: bold;
+            margin: 40px;
+        }
+
+        /* Buttons */
+        .jspsych-btn {
+            margin: 10px;
+            min-width: 110px;
+            font-size: 18px;
+        }
+
+        #prediction-input {
+            font-size: 20px;
+            width: 120px;
+            padding: 5px;
+        }
+
+        #draw-feedback {
+            min-height: 45px;
+            font-size: 26px;
+            font-weight: bold;
+            margin: 20px;
+        }
+    </style>
+</head>
+
+<body></body>
+
+<script>
+    const jsPsych = initJsPsych();
+
+    /* VARIABLES */
+    var points = 100;
+    var selections = 0;
+    var prediction = null;
+    var finalChoice = null;
+    var finalChoiceCorrect = false;
+    var currentRound = 0;
+
+    /*
+     * Each deck's expected value per draw is:
+     * (winProbability * winPoints) -
+     * ((1 - winProbability) * lossPoints)
+     *
+     * Round 1 best deck: A
+     * Round 2 best deck: B
+     * Round 3 best deck: A
+     * Round 4 best deck: B
+     * Round 5 best deck: B
+     */
+    var rounds = [
+        {
+            selectionCount: 34,
+            decks: [
+                { name: "A", winProbability: 0.50, winPoints: 10, lossPoints: 20 },
+                { name: "B", winProbability: 0.60, winPoints: 10, lossPoints: 4 },
+                { name: "C", winProbability: 0.70, winPoints: 20, lossPoints: 5 },
+                { name: "D", winProbability: 0.30, winPoints: 10, lossPoints: 15 }
+            ]
+        },
+        {
+            selectionCount: 32,
+            decks: [
+                { name: "A", winProbability: 0.70, winPoints: 15, lossPoints: 8 },
+                { name: "B", winProbability: 0.30, winPoints: 12, lossPoints: 20 },
+                { name: "C", winProbability: 0.50, winPoints: 8, lossPoints: 15 },
+                { name: "D", winProbability: 0.60, winPoints: 8, lossPoints: 3 }
+            ]
+        },
+        {
+            selectionCount: 38,
+            decks: [
+                { name: "A", winProbability: 0.40, winPoints: 35, lossPoints: 4 },
+                { name: "B", winProbability: 0.50, winPoints: 6, lossPoints: 15 },
+                { name: "C", winProbability: 0.60, winPoints: 12, lossPoints: 8 },
+                { name: "D", winProbability: 0.30, winPoints: 25, lossPoints: 20 }
+            ]
+        },
+        {
+            selectionCount: 32,
+            decks: [
+                { name: "A", winProbability: 0.40, winPoints: 16, lossPoints: 20 },
+                { name: "B", winProbability: 0.50, winPoints: 10, lossPoints: 15 },
+                { name: "C", winProbability: 0.60, winPoints: 20, lossPoints: 16 },
+                { name: "D", winProbability: 0.80, winPoints: 18, lossPoints: 6 }
+            ]
+        },
+        {
+            selectionCount: 35,
+            decks: [
+                { name: "A", winProbability: 0.80, winPoints: 32, lossPoints: 15 },
+                { name: "B", winProbability: 0.30, winPoints: 25, lossPoints: 20 },
+                { name: "C", winProbability: 0.50, winPoints: 16, lossPoints: 20 },
+                { name: "D", winProbability: 0.70, winPoints: 20, lossPoints: 18 }
+            ]
+        }
+    ];
+
+    /*
+     * Per-round summary data for the CSV.
+     * Each item becomes one row in the downloaded file.
+     */
+    var roundResults = rounds.map(function() {
+        return {
+            predictedPoints: "",
+            deckSelections: [],
+            pointResults: [],
+            finalDeckChoice: "",
+            totalPoints: ""
+        };
+    });
+
+    function getCurrentRound() {
+        return rounds[currentRound];
+    }
+
+    function getCurrentDecks() {
+        return getCurrentRound().decks;
+    }
+
+    function getDeckExpectedValue(deck) {
+        return (
+            deck.winProbability * deck.winPoints -
+            (1 - deck.winProbability) * deck.lossPoints
+        );
+    }
+
+    function getBestDeckName() {
+        var currentDecks = getCurrentDecks();
+        var bestDeck = currentDecks[0];
+        var bestExpectedValue = getDeckExpectedValue(bestDeck);
+
+        currentDecks.slice(1).forEach(function(deck) {
+            var expectedValue = getDeckExpectedValue(deck);
+
+            if (expectedValue > bestExpectedValue) {
+                bestDeck = deck;
+                bestExpectedValue = expectedValue;
+            }
+        });
+
+        return bestDeck.name;
+    }
+
+    function getPredictionEstimates(round) {
+        var bestDeck = round.decks[0];
+
+        round.decks.slice(1).forEach(function(deck) {
+            if (getDeckExpectedValue(deck) > getDeckExpectedValue(bestDeck)) {
+                bestDeck = deck;
+            }
+        });
+
+        var perfectTotal =
+            100 +
+            round.selectionCount * getDeckExpectedValue(bestDeck) +
+            50;
+
+        var sequenceTotal = 0;
+        for (var i = 0; i < round.selectionCount; i++) {
+            var deckInSequence = round.decks[i % round.decks.length];
+            sequenceTotal += getDeckExpectedValue(deckInSequence);
+        }
+
+        var randomTotal = 100 + sequenceTotal - 25;
+
+        return {
+            perfect: perfectTotal,
+            random: randomTotal
+        };
+    }
+
+    function formatExpectedPoints(value) {
+        return Number(value.toFixed(2)).toString();
+    }
+
+    function csvEscape(value) {
+        var text = String(value == null ? "" : value);
+        return '"' + text.replace(/"/g, '""') + '"';
+    }
+
+    function downloadResultsCsv() {
+        var headers = [
+            "round",
+            "predicted_points",
+            "deck_selection_sequence",
+            "point_result_sequence",
+            "final_deck_choice",
+            "total_points"
+        ];
+
+        var rows = [headers.map(csvEscape).join(",")];
+
+        roundResults.forEach(function(result, index) {
+            var row = [
+                index + 1,
+                result.predictedPoints,
+                result.deckSelections.join(","),
+                result.pointResults.join(","),
+                result.finalDeckChoice,
+                result.totalPoints
+            ];
+
+            rows.push(row.map(csvEscape).join(","));
+        });
+
+        var csvContent = "\uFEFF" + rows.join("\r\n");
+        var blob = new Blob([csvContent], {
+            type: "text/csv;charset=utf-8;"
+        });
+        var blobUrl = URL.createObjectURL(blob);
+        var downloadLink = document.createElement("a");
+
+        downloadLink.href = blobUrl;
+        downloadLink.download = "experiment_results.csv";
+        downloadLink.style.display = "none";
+
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        document.body.removeChild(downloadLink);
+
+        setTimeout(function() {
+            URL.revokeObjectURL(blobUrl);
+        }, 1000);
+    }
+
+    /* INTRO */
+    var Demo_Intro = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus:
+            "<h2>Welcome!</h2>" +
+            "<p>This is a prototype for an experiment conducted in RDCL and DMML.</p>" +
+            "<p>Please send your feedback, via email, to johnvargas@umass.edu </p>" +
+            "<p>Press next to begin.</p>",
+
+        choices: ["Next"]
+    };
+
+    /* INSTRUCTIONS */
+    var instructions1 = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus:
+            "<p>In this task, your goal is to earn as many points as possible by drawing from decks of cards.</p>" +
+            "<p>There are four decks of cards to choose from, as shown below.</p>" +
+            "<div class='deck-container'>" +
+                "<div class='deck'>A</div>" +
+                "<div class='deck'>B</div>" +
+                "<div class='deck'>C</div>" +
+                "<div class='deck'>D</div>" +
+            "</div>" +
+            "<p>Each time you draw a card from a deck, you will either gain points or lose points.</p>" +
+            "<p>During the game, you can draw a card by clicking the corresponding deck.</p>" +
+            "<p>No two decks are identical. Some decks will earn you more points than others.</p>" +
+            "<p><b>It's up to you to learn which decks earn you the most points.</b></p>" +
+            "<p>Press next to continue.</p>",
+
+        choices: ["Next"]
+    };
+
+    var instructions2 = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus:
+            "<p>You will play multiple rounds of the card drawing game during the experiment.</p>" +
+            "<p>You start with 100 points in each round of the game.</p>" +
+            "<div class='deck-container'>" +
+                "<div class='deck'>A</div>" +
+                "<div class='deck'>B</div>" +
+                "<div class='deck'>C</div>" +
+                "<div class='deck'>D</div>" +
+            "</div>" +
+            "<p>Each time to select a deck to draw from you will see the results on screen.</p>" +
+            "<p>For example, selecting a deck might result in winning points, as shown below.</p>" +
+            "<p style='color: green; font-weight: bold;'>WIN: +20 points</p>" +
+            "<p>Your current point total for the round will be track in the top-left of the screen.</p>" +
+            "<p>Press next to continue.</p>",
+
+        choices: ["Next"]
+    };
+
+    var instructions3 = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus:
+            "<p>You can only draw a limited number of cards each round.</p>" +
+            "<p><span style='color: red; font-weight: bold;'>However, you will not be told how many draws are available.</span></p>" +
+            "<p>The round will end automatically once you've used all of your draws.</p>" +
+            "<p>So, it's important that you try and maximize your points before running out of draws.</p>" +
+            "<p>Press next to continue.</p>",
+
+        choices: ["Next"]
+    };
+
+    var instructions4 = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus:
+            "<p>At the end of each round you'll be asked to make one final choice.</p>" +
+            "<p>The final choice will ask you to pick <span style='font-weight: bold;'> the best deck.</span></p>" +
+            "<p>Your final choice should be the deck that you believe would earn you <span style='font-weight: bold;'>the most number of points</span> if you kept playing.</p>" +
+            "<p>Selecting the best deck will earn you an additional <span style='color: green; font-weight: bold;'>+50 points</span></p>" +
+            "<p>Selecting any other deck will lose you <span style='color: red; font-weight: bold;'>-50 points</span></p>" +
+            "<p>Press next to continue.</p>",
+
+        choices: ["Next"]
+    };
+
+    var instructions5 = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus:
+            "<p>Before each rounds begins, you'll be asked to predict your performance.</p>" +
+            "<p>To help guide your prediction, you'll be shown the expected number of points earned by someone playing perfectly and someone playing randomly.</p>" +
+            "<p><span style='color: red; font-weight: bold;'>Try to be as accurate as possible when making your prediction!</span></p>" +
+            "<p>Press next to start the first round.</p>",
+
+        choices: ["Next"]
+    };
+
+    /* PREDICTION */
+    var predictionTrial = {
+        type: jsPsychHtmlKeyboardResponse,
+
+        stimulus: function() {
+            var estimates = getPredictionEstimates(getCurrentRound());
+
+            return (
+                "<h2>Predict your performance</h2>" +
+                "<p>A perfect strategy would result in " +
+                    formatExpectedPoints(estimates.perfect) +
+                    " points.</p>" +
+                "<p>A random strategy would result in " +
+                    formatExpectedPoints(estimates.random) +
+                    " points.</p>" +
+                "<p>Type in how many points you think you'll earn in the next round.</p>" +
+                "<input id='prediction-input' type='number' step='1' required>" +
+                "<button id='prediction-submit' class='jspsych-btn'>Continue</button>"
+            );
+        },
+
+        choices: "NO_KEYS",
+
+        on_load: function() {
+            var input = document.getElementById("prediction-input");
+            var submit = document.getElementById("prediction-submit");
+            var submitted = false;
+
+            function savePrediction() {
+                if (submitted) return;
+
+                if (input.value.trim() === "" || !Number.isFinite(Number(input.value))) {
+                    input.focus();
+                    return;
+                }
+
+                submitted = true;
+                prediction = Number(input.value);
+                roundResults[currentRound].predictedPoints = prediction;
+
+                var estimates = getPredictionEstimates(getCurrentRound());
+
+                jsPsych.finishTrial({
+                    round: currentRound + 1,
+                    prediction: prediction,
+                    perfectStrategyExpectedPoints: estimates.perfect,
+                    randomStrategyExpectedPoints: estimates.random
+                });
+            }
+
+            submit.addEventListener("click", savePrediction);
+
+            input.addEventListener("keydown", function(event) {
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    savePrediction();
+                }
+            });
+
+            input.focus();
+        }
+    };
+
+    /* DECK SELECTION */
+    var deckSelection = {
+        type: jsPsychHtmlKeyboardResponse,
+
+        stimulus: function() {
+            return (
+                "<div class='scoreboard'>" +
+                    "<div id='score-display'>Points: " + points + "</div>" +
+                    "<div id='selection-display'>Selections made: " + selections + "</div>" +
+                "</div>" +
+                "<h2 id='selection-heading'>Choose a deck</h2>" +
+                "<div class='deck-container'>" +
+                    "<div class='deck' data-deck='A'>A</div>" +
+                    "<div class='deck' data-deck='B'>B</div>" +
+                    "<div class='deck' data-deck='C'>C</div>" +
+                    "<div class='deck' data-deck='D'>D</div>" +
+                "</div>" +
+                "<div id='draw-feedback' aria-live='polite'></div>"
+            );
+        },
+
+        choices: "NO_KEYS",
+
+        on_load: function() {
+            var deckElements = document.querySelectorAll(
+                "#jspsych-content .deck[data-deck]"
+            );
+            var hasSelected = false;
+
+            deckElements.forEach(function(deckElement, index) {
+                deckElement.style.cursor = "pointer";
+
+                deckElement.addEventListener("click", function() {
+                    if (hasSelected) return;
+                    hasSelected = true;
+
+                    var selectedDeck = getCurrentDecks()[index];
+                    var win = Math.random() < selectedDeck.winProbability;
+                    var change = win
+                        ? selectedDeck.winPoints
+                        : -selectedDeck.lossPoints;
+
+                    points += change;
+                    selections++;
+
+                    roundResults[currentRound].deckSelections.push(selectedDeck.name);
+                    roundResults[currentRound].pointResults.push(change);
+
+                    document.getElementById("score-display").textContent =
+                        "Points: " + points;
+
+                    document.getElementById("selection-display").textContent =
+                        "Selections made: " + selections;
+
+                    document.getElementById("selection-heading").textContent =
+                        "You selected Deck " + selectedDeck.name;
+
+                    var feedback = document.getElementById("draw-feedback");
+                    feedback.className = win ? "feedback-win" : "feedback-loss";
+                    feedback.textContent = win
+                        ? "WIN: + " + change + " points"
+                        : "LOSE: " + change + " points";
+
+                    var continueButton = document.createElement("button");
+                    continueButton.className = "jspsych-btn";
+                    continueButton.textContent =
+                        selections < getCurrentRound().selectionCount
+                            ? "Continue"
+                            : "Finish draws";
+
+                    continueButton.addEventListener("click", function() {
+                        jsPsych.finishTrial({
+                            round: currentRound + 1,
+                            deck: selectedDeck.name,
+                            win: win,
+                            pointsChange: change,
+                            totalPoints: points,
+                            selectionNumber: selections,
+                            winProbability: selectedDeck.winProbability
+                        });
+                    });
+
+                    feedback.appendChild(document.createElement("br"));
+                    feedback.appendChild(continueButton);
+                });
+            });
+        }
+    };
+
+    /* FINAL CHOICE */
+    var finalChoiceTrial = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus: function() {
+            return (
+                "<div class='scoreboard'>" +
+                    "<div>Points: " + points + "</div>" +
+                "</div>" +
+                "<h2>Make your final choice</h2>" +
+                "<p>Select the deck you believe would earn you the most points if you kept playing.</p>" +
+                "<div class='deck-container'>" +
+                    "<div class='deck'>A</div>" +
+                    "<div class='deck'>B</div>" +
+                    "<div class='deck'>C</div>" +
+                    "<div class='deck'>D</div>" +
+                "</div>"
+            );
+        },
+
+        choices: ["Select A", "Select B", "Select C", "Select D"],
+
+        on_finish: function(data) {
+            var currentDecks = getCurrentDecks();
+
+            finalChoice = currentDecks[data.response].name;
+            finalChoiceCorrect = finalChoice === getBestDeckName();
+
+            var bonus = finalChoiceCorrect ? 50 : -50;
+            points += bonus;
+
+            roundResults[currentRound].finalDeckChoice = finalChoice;
+            roundResults[currentRound].totalPoints = points;
+
+            data.round = currentRound + 1;
+            data.finalChoice = finalChoice;
+            data.correct = finalChoiceCorrect;
+            data.bestDeck = getBestDeckName();
+            data.pointsChange = bonus;
+            data.totalPoints = points;
+        }
+    };
+
+    /* ROUND FEEDBACK */
+    var roundFeedback = {
+        type: jsPsychHtmlButtonResponse,
+
+        stimulus: function() {
+            var message = finalChoiceCorrect
+                ? "You made the correct final choice."
+                : "You made an incorrect final choice.";
+
+            var nextInstruction = currentRound === rounds.length - 1
+                ? "Press next to complete the experiment."
+                : "Press next to begin a new round.";
+
+            return (
+                "<h2>Round " + (currentRound + 1) + " complete</h2>" +
+                "<p>" + message + "</p>" +
+                "<h3>Your point total: " + points + "</h3>" +
+                "<p>" + nextInstruction + "</p>"
+            );
+        },
+
+        choices: ["Next"]
+    };
+
+    /* FINAL THANK-YOU SCREEN */
+    var thankYouScreen = {
+        type: jsPsychHtmlButtonResponse,
+        stimulus: "<h2>Thank you for participating!</h2>",
+        choices: ["Finish"],
+        on_finish: function() {
+            downloadResultsCsv();
+        }
+    };
+
+    /* MAIN TIMELINE */
+    var timeline = [];
+
+    timeline.push(Demo_Intro);
+    timeline.push(instructions1);
+    timeline.push(instructions2);
+    timeline.push(instructions3);
+    timeline.push(instructions4);
+    timeline.push(instructions5);
+
+    for (var roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
+        (function(roundNumber) {
+            // Reset state at the start of each round, before its prediction screen.
+            var roundPrediction = Object.assign({}, predictionTrial, {
+                on_start: function() {
+                    currentRound = roundNumber;
+                    points = 100;
+                    selections = 0;
+                    prediction = null;
+                    finalChoice = null;
+                    finalChoiceCorrect = false;
+
+                    roundResults[roundNumber] = {
+                        predictedPoints: "",
+                        deckSelections: [],
+                        pointResults: [],
+                        finalDeckChoice: "",
+                        totalPoints: ""
+                    };
+                }
+            });
+
+            timeline.push(roundPrediction);
+
+            for (var i = 0; i < rounds[roundNumber].selectionCount; i++) {
+                timeline.push(deckSelection);
+            }
+
+            timeline.push(finalChoiceTrial);
+            timeline.push(roundFeedback);
+        })(roundIndex);
+    }
+
+    timeline.push(thankYouScreen);
+
+    jsPsych.run(timeline);
+</script>
+</html>
